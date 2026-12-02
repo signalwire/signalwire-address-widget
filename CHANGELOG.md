@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- **`capabilities.type_to_talk`** — the caller can type into a live voice
+  call, so an agent can ask for an email address or order number in writing
+  instead of having it spelled aloud. True when `type-to-talk` is on with
+  `mode="both"` and chat configured, which is exactly when the composer
+  appears on a call. Typed text still arrives as an ordinary caller turn via
+  the gateway's `/say`.
+- **`capabilities.voice_handoff`** — a chat can be moved to a call: the
+  mirror of `chat_handoff`. True when `mode="both"` with `token` and
+  `destination`, which is exactly when the **Start a call** button renders.
+  Only the caller can take this switch; the agent can suggest it but has no
+  event to trigger it.
+
+Both are computed by the same check that renders the matching control, so the
+flag and the UI cannot disagree.
+
+### Documentation
+
+- Type-to-talk was documented as needing `gateway-url` but not `chat-key`. In
+  practice it needs both: `/say` authorizes on the per-call nonce, but the
+  widget only issues one when chat is configured, so without `chat-key` the
+  composer never appeared. The README example and requirements now say so;
+  behaviour is unchanged.
+
 ## 0.5.0
 
 ### Added
