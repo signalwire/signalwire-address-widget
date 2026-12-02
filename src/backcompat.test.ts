@@ -69,8 +69,11 @@ describe('backward compatibility (voice-only consumer)', () => {
     };
     expect(internal._takeChatHandoffVars()).toEqual({});
     expect(internal._mintHandoffNonceVars()).toEqual({});
-    // capabilities gains one additive boolean, and it reports false.
-    expect(internal._buildCapabilities().chat_handoff).toBe(false);
+    // capabilities gains additive booleans, and every one reports false.
+    const caps = internal._buildCapabilities();
+    expect(caps.chat_handoff).toBe(false);
+    expect(caps.type_to_talk).toBe(false);
+    expect(caps.voice_handoff).toBe(false);
   });
 
   it('renders voice transcript turns as plain text, not markdown', async () => {

@@ -130,15 +130,21 @@ Read them rather than guessing what the caller can see.
   "video": true,
   "audio": true,
   "self_preview": true,
-  "chat_handoff": true
+  "chat_handoff": true,
+  "type_to_talk": true,
+  "voice_handoff": true
 }
 ```
 
-Three fields are worth branching on:
+These fields are worth branching on:
 
 - **`medium`** — `"voice"` or `"chat"`, which transport this particular payload came in on. The rest of the block describes how the widget is *configured*, not what is live: `video: true` on a chat session means an escalation to voice would bring a camera, which is what you want to know before offering one.
 - **`transcript`** — the caller can *see* your words, not just hear them. Markdown and code pushes are worth sending; on a PSTN call they would be wasted.
 - **`chat_handoff`** — this caller can be moved to text. Gate your `switch_to_chat` tool on it so the model never offers a browser the caller doesn't have.
+- **`type_to_talk`** — the caller can type into a live voice call. When you need something that is painful to spell aloud, such as an email address or an order number, ask them to type it. The text reaches you as an ordinary caller turn, delivered by your gateway's `/say` route (see [Medium switching](#medium-switching-voice--text)); nothing in the conversation marks it as typed, so if that matters, record it where your `/say` handler injects it.
+- **`voice_handoff`** — a chat can become a call. Unlike `chat_handoff`, only the caller can take it: suggest the **Start a call** button. There is no event an agent can send to make the switch itself.
+
+Each of the three is computed by the same check that shows the caller's matching control, so a `true` never points at a button that isn't there. Like the rest of the block they describe configuration, so `type_to_talk: true` on a chat payload means "if this moves to a call, they can type".
 
 `metadata` carries session context in three buckets (`page`, `client`, `widget`) — URL, referrer, platform, locale, timezone, viewport, accessibility preferences, widget version and theme. When the host page collects recording consent, `metadata.consent` and a top-level `metadata.no_training` flag ride along with it. Full shape in [README.md](./README.md#auto-populated-payloads).
 

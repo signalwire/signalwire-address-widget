@@ -904,6 +904,16 @@ export class AddressWidget extends LitElement {
     return { handoff_nonce: nonce };
   }
 
+  /**
+   * Whether a chat can be moved to a call: the "Start a call" button.
+   * Reported to the agent as `capabilities.voice_handoff`, and the composer
+   * renders the button off this same check, so the two cannot drift. Only
+   * the caller can make the move; the agent can suggest it, not trigger it.
+   */
+  private _voiceHandoffConfigured(): boolean {
+    return this.mode === 'both' && !!this.token && !!this.destination;
+  }
+
   /** Whether a "switch to text" affordance should be offered right now. */
   private _canSwitchToChat(): boolean {
     return (
@@ -1124,18 +1134,25 @@ export class AddressWidget extends LitElement {
   }
 
   /**
-   * Whether typing is available right now on a live voice call.
+   * Whether this widget is set up to let a caller type into a voice call.
+   * Reported to the agent as `capabilities.type_to_talk`, so it has to match
+   * exactly when the composer actually appears: `_typeToTalkAvailable`
+   * builds on this rather than restating it.
    *
-   * Needs `gateway-url` for the endpoint but deliberately NOT `chat-key`:
-   * that route authorizes on the per-call nonce, not the publishable key,
-   * because what it has to prove is "you are on this call" rather than "you
-   * may talk to this agent".
+   * `/say` itself authorizes on the per-call nonce, not the publishable key,
+   * but the nonce is only minted when chat is configured
+   * (`_mintHandoffNonceVars`), so in practice `chat-key` is required too.
+   * `mode="both"` because `mode="chat"` never places a call to type into.
    */
+  private _typeToTalkConfigured(): boolean {
+    return this.typeToTalk && this.mode === 'both' && this._chatEnabled();
+  }
+
+  /** Whether typing is available right now on a live voice call. */
   private _typeToTalkAvailable(): boolean {
     return (
-      this.typeToTalk &&
+      this._typeToTalkConfigured() &&
       this._activeMedium === 'voice' &&
-      !!this.gatewayUrl &&
       !!this._handoffNonce &&
       !!this._call
     );
@@ -3224,7 +3241,19 @@ export class AddressWidget extends LitElement {
        * this is true, so a PSTN caller is never offered a browser it does
        * not have. Requires a configured gateway, not just `mode`.
        */
-      chat_handoff: this._chatEnabled()
+      chat_handoff: this._chatEnabled(),
+      /**
+       * The caller can type into a live voice call — e.g. an email address
+       * instead of spelling it aloud. The text arrives as an ordinary caller
+       * turn via the gateway's `/say`.
+       */
+      type_to_talk: this._typeToTalkConfigured(),
+      /**
+       * A chat can be moved to a call. The mirror of `chat_handoff`, except
+       * that only the caller can take it (the "Start a call" button); the
+       * agent can suggest it but has no event to trigger it.
+       */
+      voice_handoff: this._voiceHandoffConfigured()
     };
   }
 
@@ -3442,10 +3471,9 @@ export class AddressWidget extends LitElement {
             inputRef: this._composerRef,
             // Absent unless voice is genuinely available and this widget is
             // allowed to use it — mode="chat" has nothing to escalate to.
-            onSwitchToVoice:
-              this.mode === 'both' && !!this.token && !!this.destination
-                ? () => void this.switchToVoice()
-                : undefined,
+            onSwitchToVoice: this._voiceHandoffConfigured()
+              ? () => void this.switchToVoice()
+              : undefined,
             onEnd: () => void this._endChat()
           })
         : this._typeToTalkAvailable()

@@ -353,16 +353,19 @@ Lets the caller type during a **voice** call — useful for spelling out an emai
   type-to-talk
   type-to-talk-placeholder="Or type your order number…"
   gateway-url="https://your-agent.example.com/chat"
+  chat-key="pk_..."
   token="..."
   destination="..."
 ></signalwire-address>
 ```
 
-The typed text is POSTed to `{gateway-url}/say` with the call's `handoff_nonce`, and your agent injects it into the live conversation (in the SignalWire Python SDK, `client.calling.ai_message`).
+The typed text is POSTed to `{gateway-url}/say` with the call's `handoff_nonce`, and your agent injects it into the live conversation (in the SignalWire Python SDK, `client.calling.ai_message`). Injected without a role, it arrives as an ordinary caller turn — the model sees it exactly as it would a spoken one, with nothing marking it as typed. If your agent needs to know a turn was typed (to trust an email address as exact text rather than ASR), record that where it does the injecting.
 
-Two things worth knowing:
+The widget reports `capabilities.type_to_talk` at dial time, so the agent can tell when to offer typing at all.
 
-- **Needs `gateway-url` but not `chat-key`.** That route authorizes on the per-call nonce, because what it must prove is "you are on this call" — not "you may talk to this agent".
+Things worth knowing:
+
+- **Needs `mode="both"`, `gateway-url` and `chat-key`.** The `/say` route itself authorizes on the per-call nonce rather than the publishable key, because what it must prove is "you are on this call", not "you may talk to this agent". But the widget only issues a nonce when chat is configured, so without `chat-key` there is no nonce and no composer.
 - **The widget does not echo the message locally.** The engine inserts the injected text into the conversation itself and it returns down the same event stream a spoken turn would. Echoing it here rendered every typed message twice.
 
 ---
@@ -508,12 +511,24 @@ The agent-facing contract: what this widget can actually render. Read it to deci
     "video": true,
     "audio": true,
     "self_preview": true,
-    "chat_handoff": false
+    "chat_handoff": false,
+    "type_to_talk": false,
+    "voice_handoff": false
   }
 }
 ```
 
 `medium` is `"voice"` or `"chat"` — which transport *this* payload arrived on. Everything else describes how the widget is **configured**, not what is live right now, so `video: true` on a chat session means an escalation to voice would bring a camera.
+
+Three flags tell the agent what it can offer the caller:
+
+| Flag | True when | Lets the agent |
+|---|---|---|
+| `chat_handoff` | chat is configured (`mode` `both` or `chat`, plus `gateway-url` and `chat-key`) | move a call to text, by emitting a [`chat_handoff`](#switching-medium-mid-conversation) event or by suggesting **Switch to text** |
+| `type_to_talk` | `type-to-talk` is on, with `mode="both"` and chat configured | suggest the caller *type* something during a call — an email address, an order number — instead of spelling it aloud. See [Type-to-talk](#type-to-talk). |
+| `voice_handoff` | `mode="both"` with `token` and `destination` | suggest **Start a call** during a chat. Only the caller can make this switch; the agent has no event to trigger it. |
+
+Each is computed by the same check that shows the matching control, so a `true` always means the caller has that control.
 
 #### `metadata`
 
