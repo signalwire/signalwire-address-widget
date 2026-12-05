@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.1
+
+### Fixed
+
+- **A switch to text could hang forever.** Pressing Chat on a call sends
+  `/handoff` to the gateway and waits. In production that request never got
+  an answer, so the transition screen stayed up with no error and no way back
+  to the call. Every gateway request (`/handoff`, `/escalate`, `/say`, and the
+  chat endpoint) now gives up when no response arrives: after 15 seconds,
+  30 for a chat turn, and 45 to open a conversation, since that waits for the
+  greeting. Only the wait for response headers is timed, so a streamed reply
+  is never cut off. A timed-out switch shows "Couldn't switch to text —
+  staying on the call" and leaves the call up.
+- **A second press of Chat during a switch is ignored.** It used to start a
+  second `/handoff` with the same single-use nonce. When the first one then
+  succeeded, the second's failure reset the switching guard mid-handoff, and
+  the call ending under it could close the widget.
+- **A conversation the service no longer has no longer traps the visitor.**
+  The gateway answers `404` for it, which the widget didn't count as a dead
+  handle, so every later message failed the same way. `404` now joins
+  `401`/`403`: the widget drops the handle and says "That conversation has
+  ended. Send your message again to start a new one." On page-load restore it
+  is silent. `409`, `429` and `502` still keep the handle. The decision is
+  made on the status alone, never the body text.
+
 ## 0.6.0
 
 ### Added
