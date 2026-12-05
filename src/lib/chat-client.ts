@@ -22,6 +22,14 @@
  * SAT the voice path uses.
  */
 
+import {
+  CHAT_START_TIMEOUT_MS,
+  CHAT_TURN_TIMEOUT_MS,
+  FetchTimeoutError,
+  GATEWAY_TIMEOUT_MS,
+  fetchWithTimeout
+} from './fetch-timeout';
+
 /** Options for constructing a {@link ChatClient}. */
 export interface ChatClientOptions {
   /**
@@ -91,9 +99,20 @@ export class GatewayError extends Error {
     this.status = status;
   }
 
-  /** 401/403 — key refused, or a handle that is invalid, forged or expired. */
-  get isAuthFailure(): boolean {
-    return this.status === 401 || this.status === 403;
+  /**
+   * The handle cannot continue: 401/403 (key refused, or a handle that is
+   * invalid, forged or expired) or 404 (the conversation it names no longer
+   * exists). Decided on the status alone; the body text is for display.
+   * Everything else (409 turn in progress, 429 rate limited, 502 service
+   * trouble, 0 never reached the gateway) is transient and keeps the handle.
+   */
+  get isHandleGone(): boolean {
+    return this.status === 401 || this.status === 403 || this.status === 404;
+  }
+
+  /** 404 specifically: the conversation is gone, not the key refused. */
+  get isConversationGone(): boolean {
+    return this.status === 404;
   }
 }
 
@@ -177,23 +196,35 @@ export class ChatClient {
    * to us and persistence silently never works — no error, just a fresh
    * conversation on every reload.
    */
-  private async post(body: Record<string, unknown>): Promise<Response> {
+  private async post(
+    body: Record<string, unknown>,
+    timeoutMs: number = GATEWAY_TIMEOUT_MS
+  ): Promise<Response> {
     const payload = this.handle ? { ...body, handle: this.handle } : body;
     this.trace('->', body.method, this.handle ? '(with handle)' : '(new)');
 
     let response: Response;
     try {
-      response = await fetch(this.gatewayUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.key}`
+      response = await fetchWithTimeout(
+        this.gatewayUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.key}`
+          },
+          body: JSON.stringify(payload)
         },
-        body: JSON.stringify(payload)
-      });
+        timeoutMs
+      );
     } catch (err) {
       // fetch() rejects on network/CORS/mixed-content, all of which look
-      // identical here. Status 0 marks "never reached the gateway".
+      // identical here, and fetchWithTimeout adds "no answer in time". Status
+      // 0 marks "never got a response"; the handle is kept, since none of
+      // these say anything about the conversation.
+      if (err instanceof FetchTimeoutError) {
+        throw new GatewayError(0, 'The chat service did not respond in time.');
+      }
       throw new GatewayError(0, err instanceof Error ? err.message : 'network error');
     }
 
@@ -229,7 +260,7 @@ export class ChatClient {
    * the greeting is a turn. Nothing else in this class does.
    */
   async start(): Promise<{ greeting: string | null; status: string; timeout: number | null }> {
-    const response = await this.post(this.withMetadata({ method: 'start' }));
+    const response = await this.post(this.withMetadata({ method: 'start' }), CHAT_START_TIMEOUT_MS);
     const data = await response.json();
     return {
       greeting: data.greeting ?? null,
@@ -251,11 +282,14 @@ export class ChatClient {
    * take a single chunk off the stream.
    */
   async chat(message: string): Promise<ChatResponse> {
-    const response = await this.post(this.withMetadata({ method: 'chat', message }));
+    const response = await this.post(
+      this.withMetadata({ method: 'chat', message }),
+      CHAT_TURN_TIMEOUT_MS
+    );
     const data: JsonRpcResponse = await response.json();
 
     if (data.error) {
-      // HTTP 200 with a JSON-RPC error. Status 200 means isAuthFailure is
+      // HTTP 200 with a JSON-RPC error. Status 200 means isHandleGone is
       // false, so callers keep the handle — correct, since the conversation
       // itself is fine and only this turn failed.
       throw new GatewayError(200, data.error.message || 'chat failed');

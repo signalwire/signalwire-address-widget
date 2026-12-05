@@ -45,6 +45,7 @@ import { connectClient } from './lib/client';
 import type { ConnectedClient } from './lib/client';
 import { DEFAULT_TIMEOUT_SECONDS } from './lib/expiry';
 import { ChatSession } from './lib/chat-session';
+import { GATEWAY_TIMEOUT_MS, fetchWithTimeout } from './lib/fetch-timeout';
 import { composerStyles, renderComposer } from './components/composer';
 import { mediumPickerStyles, renderMediumPicker } from './components/medium-picker';
 import { wireCallEvents } from './lib/events';
@@ -937,6 +938,11 @@ export class AddressWidget extends LitElement {
   async switchToChat(): Promise<void> {
     const nonce = this._handoffNonce;
     if (!nonce || !this._chatEnabled()) return;
+    // One switch at a time. A second press while /handoff is in flight would
+    // redeem the same single-use nonce again; when the first then succeeded,
+    // the second's failure would reset the switching guard mid-handoff and
+    // the call ending under it would close the overlay.
+    if (this._switchingMedium) return;
 
     // The full-body transition screen (driven by `_switchTarget`) is the
     // visible signal now — it clears the call surface and supersedes the old
@@ -953,11 +959,17 @@ export class AddressWidget extends LitElement {
 
     let handle = '';
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nonce })
-      });
+      // Bounded: a request the browser never sends, or a gateway that never
+      // answers, otherwise leaves the transition screen up for good.
+      const res = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nonce })
+        },
+        GATEWAY_TIMEOUT_MS
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { handle?: string };
       handle = typeof data.handle === 'string' ? data.handle : '';
@@ -1101,15 +1113,20 @@ export class AddressWidget extends LitElement {
     // nothing — which is what all the polling used to paper over.
     if (handle) {
       try {
-        const res = await fetch(this.gatewayUrl.replace(/\/+$/, '') + '/escalate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ handle })
-        });
+        const res = await fetchWithTimeout(
+          this.gatewayUrl.replace(/\/+$/, '') + '/escalate',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ handle })
+          },
+          GATEWAY_TIMEOUT_MS
+        );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
       } catch (err) {
         // Proceed anyway: a call with thin context beats refusing to place
-        // one the visitor explicitly asked for.
+        // one the visitor explicitly asked for. That includes a timeout, so
+        // a gateway that never answers delays the call, never blocks it.
         console.warn('[address-widget] chat leg capture failed', err);
       }
     }
@@ -1176,11 +1193,15 @@ export class AddressWidget extends LitElement {
     // stream a spoken turn would, so echoing here produced the message twice.
     const endpoint = this.gatewayUrl.replace(/\/+$/, '') + '/say';
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nonce, text: text.trim() })
-      });
+      const res = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nonce, text: text.trim() })
+        },
+        GATEWAY_TIMEOUT_MS
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch (err) {
       console.warn('[address-widget] typed message failed', err);

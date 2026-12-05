@@ -772,6 +772,8 @@ signalwire-address[theme='light'] {
 | Chat doesn't resume after reload | `chat-persistence` off, `chat-always-new` on, the conversation exceeded `chat-timeout-seconds`, or the handle was stored under a different `chat-storage-key`. |
 | Two widgets on a page fight over resume | Give each its own `widget-id` and `chat-storage-key`. |
 | Switch-to-text button never appears | It requires all of: `mode="both"`, a live call, chat fully configured, and a `handoff_nonce` on the dial. The nonce is only minted when chat is enabled *at dial time* — configuring chat after the call started is too late for that call. |
+| "Couldn't switch to text — staying on the call" | `POST {gateway-url}/handoff` failed or got no response within 15 seconds. The console shows `[address-widget] handoff redemption failed` with the reason. Check that the page can reach the gateway: the gateway answers CORS for this origin, and the page's `connect-src` CSP allows it. |
+| "That conversation has ended. Send your message again to start a new one." | The gateway answered `404`: the chat service no longer has that conversation. The widget has already dropped the handle, so the next message opens a fresh conversation. |
 | Mute button appears stuck | It isn't — the widget flips mute state optimistically because `audioMuted$` only emits on server-side acceptance, and `call.mute` 403s on tokens without the scope. The local track is still disabled. |
 | `input-volume` seems ignored | It's a percentage where `100` is unity, not a 0–100 scale. `100` is a no-op. |
 

@@ -179,6 +179,14 @@ Continuity rides on **opaque, HMAC-signed handles** minted server-side. The brow
 | `POST /escalate` | `{ handle }` | any 2xx | Caller pressed **Start a call** from chat. End the chat leg and write its record *before returning* — the widget blocks on this before dialing, so the new call's SWML fetch doesn't race a summary that is still seconds away. |
 | `POST /say` | `{ nonce, text }` | any 2xx | Caller typed during a voice call (`type-to-talk`). Inject the text into the live conversation via `client.calling.ai_message`. Authorizes on the nonce, not the publishable key. |
 
+### How the widget reads gateway responses
+
+The widget decides on the HTTP status, never on the body text; a JSON `{"error": "..."}` body is only shown to the visitor.
+
+- `401`, `403` or `404` from the chat endpoint: the handle is dead (refused, expired, or its conversation no longer exists). The widget drops it, and the visitor's next message opens a new conversation. A `404` on page-load restore is silent, because there is nothing to redraw.
+- Any other failure (`409` a turn still running, `429` rate limited, `502` chat service trouble) keeps the handle and shows the reason.
+- Every request gives up if no response arrives in time: 15 seconds for `/handoff`, `/escalate`, `/say` and chat `log`/`end`, 30 seconds for a chat turn, and 45 seconds to open a conversation, since that waits for the greeting. The clock stops once response headers arrive, so a streamed turn is never cut off part-way. A timed-out `/handoff` keeps the caller on the call; a timed-out `/escalate` dials anyway.
+
 ### `chat_handoff` — model-initiated voice → text
 
 ```python

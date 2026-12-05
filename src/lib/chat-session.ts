@@ -32,6 +32,14 @@ import { DEFAULT_TIMEOUT_SECONDS, EXPIRY_POLL_MS, isIdleExpired } from './expiry
 export const DEFAULT_TIMEOUT_NOTICE =
   'This conversation timed out. Your next message will start a new one.';
 
+/**
+ * Shown when a message fails because its conversation no longer exists (the
+ * gateway's 404). The handle is dropped at the same moment, so this is a
+ * true statement about what sending again does.
+ */
+export const CONVERSATION_GONE_ERROR =
+  'That conversation has ended. Send your message again to start a new one.';
+
 export interface ChatSessionOptions {
   gatewayUrl: string;
   key: string;
@@ -258,7 +266,9 @@ export class ChatSession {
       this.startExpiryWatch();
       return true;
     } catch (error) {
-      if (error instanceof GatewayError && error.isAuthFailure) return false;
+      // Includes 404: a conversation the service no longer has is as gone as
+      // an expired handle, and there is nothing to redraw either way.
+      if (error instanceof GatewayError && error.isHandleGone) return false;
       throw error;
     }
   }
@@ -313,6 +323,13 @@ export class ChatSession {
       await this.openConversation(true);
     } catch (error) {
       this._started = false;
+      if (error instanceof GatewayError && error.isHandleGone) {
+        // The handed-over conversation can't be opened. Drop its handle so
+        // the visitor's first message opens a fresh one, rather than every
+        // message failing on a handle that will never work.
+        this.writeHandle(null);
+        this.client.setHandle(null);
+      }
       this.cb.onLoading(false);
       this.cb.onError(
         this.opts.connectionError ||
@@ -370,17 +387,28 @@ export class ChatSession {
     } catch (error) {
       // A handle that died mid-conversation is recoverable: drop it so the
       // next message starts clean instead of failing forever on a dead handle.
-      if (error instanceof GatewayError && error.isAuthFailure) {
+      const gone = error instanceof GatewayError && error.isHandleGone;
+      if (gone) {
         this.writeHandle(null);
         client.setHandle(null);
         this._started = false;
         this._restored = true; // nothing left to restore
+        // No idle notice for a conversation already known to be gone; the
+        // next successful send restarts the watch.
+        this.stopExpiryWatch();
       }
       this.cb.onLoading(false);
       // NOTE: `connectionError` is deliberately NOT substituted here. Restore
       // and start are opaque to the visitor, but a send failure has a specific
-      // cause worth showing.
-      this.cb.onError(error instanceof Error ? error.message : 'Failed to send message');
+      // cause worth showing. A 404 gets its own copy because the raw reason
+      // ("conversation not found") doesn't tell them what to do next.
+      this.cb.onError(
+        gone && (error as GatewayError).isConversationGone
+          ? CONVERSATION_GONE_ERROR
+          : error instanceof Error
+            ? error.message
+            : 'Failed to send message'
+      );
     }
   }
 
